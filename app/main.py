@@ -2,7 +2,8 @@ import os
 import uvicorn
 from fastapi import FastAPI
 from .routers.chat_router import router as chat_router
-from .db import messages_collection, rooms_collection
+from .db import db, messages_collection, rooms_collection
+
 
 app = FastAPI(title="Realtime Chat")
 
@@ -10,6 +11,7 @@ app.include_router(chat_router)
 
 @app.on_event("startup")
 async def startup():
+    # create indexes if needed
     await messages_collection.create_index("room")
     await messages_collection.create_index("ts")
     # optionally seed a room

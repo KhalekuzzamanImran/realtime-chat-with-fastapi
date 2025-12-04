@@ -1,13 +1,14 @@
 import asyncio
 import json
 from fastapi import WebSocket
+from typing import Dict, Set
 from .redis_client import redis_client
 from .db import messages_collection
 
 
 class WebsocketConnectionManager:
     def __init__(self):
-        self.active_connections = {}
+        self.active_connections: Dict[str, Set[WebSocket]] = {}
         self.lock = asyncio.Lock()
 
     async def connect(self, room: str, websocket: WebSocket):
@@ -26,7 +27,8 @@ class WebsocketConnectionManager:
 
     # Broadcast a message to all WebSocket connections in the same process (not using Redis)
     async def broadcast_to_room_inprocess(self, room: str, message: str):
-        conns = self.active_connections.get(room)
+        # send to all local connections in this process
+        conns = self.active_connections.get(room, set()).copy()
         coroutins = [ws.send_text(message) for ws in conns]
         if coroutins:
             await asyncio.gather(*coroutins, return_exceptions=True)
@@ -57,7 +59,7 @@ async def redis_subscriber_loop(room: str, websocket: WebSocket):
     try:
         # Listen indefinitely
         while True:
-            message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+            message = pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
             if message is None:
                 await asyncio.sleep(0.01)
                 continue

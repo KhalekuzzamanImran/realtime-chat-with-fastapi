@@ -1,0 +1,60 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>FastAPI Chat Client</title>
+  <style>body{font-family: Arial; padding: 10px;} #messages{height:300px; overflow:auto; border:1px solid #ccc; padding:8px;} #messages div{margin-bottom:6px;}</style>
+</head>
+<body>
+  <h3>Realtime Chat</h3>
+  <label>Room: <input id="room" value="general"></label>
+  <label>Username: <input id="username" value="alice"></label>
+  <button id="connect">Connect</button>
+  <div id="status" style="margin: 20px 0px"></div>
+
+  <div id="messages" style="margin: 20px 0px"></div>
+
+  <input id="msg" placeholder="Type a message" style="width:70%">
+  <button id="send">Send</button>
+
+
+  <script>
+    let ws;
+    document.getElementById("connect").onclick = () => {
+        const room = document.getElementById("room").value;
+        const username = document.getElementById("username").value;
+        const url = `ws://${location.hostname}:8000/ws/${encodeURIComponent(room)}?username=${encodeURIComponent(username)}`;
+        
+        ws = new WebSocket(url);
+        ws.onopen = () => {
+            document.getElementById("status").innerText = "Connected to the server.";
+        };
+        ws.onmessage = (ev) => {
+            const data = JSON.parse(ev.data)
+            const div = document.createElement("div");
+            if (data.type === "system") {
+                div.innerHTML = `<em>${data.message}</em>`;
+            } else if (data.type === "message") {
+                div.innerText = `[${(new Date(data.ts)).toLocaleTimeString()}] ${data.username}: ${data.message}`;
+            } else if (data.type === "join") {
+                div.innerHTML = `<strong>${data.username} joined</strong>`;
+            } else if (data.type === "leave") {
+                div.innerHTML = `<strong>${data.username} left</strong>`;
+            } else {
+                div.innerText = JSON.stringify(data);
+            }
+            document.getElementById("messages").appendChild(div);
+            document.getElementById("messages").scrollTop = document.getElementById("messages").scrollHeight;
+        };
+        ws.onclose = () => { document.getElementById("status").innerText = "Disconnected"; };
+    }
+
+    document.getElementById("send").onclick = () => {
+        const input = document.getElementById("msg");
+        if (!ws || ws.readyState !== WebSocket.OPEN) return alert("Connect first");
+        ws.send(input.value);
+        input.value = "";
+    };
+  </script>
+</body>
+</html>

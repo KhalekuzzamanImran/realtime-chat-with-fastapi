@@ -1,11 +1,12 @@
-import json
-import asyncio
-from fastapi import APIRouter, WebSocket, Query, WebSocketDisconnect
-from typing import Optional, List
-from ..websocket_manager import manager as websocket_manager, redis_subscriber_loop
-from datetime import datetime
-from ..models import ChatMessageOut
+# app/routers/chat_router.py
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query, HTTPException
+from typing import List, Optional
+from ..websocket_manager import manager, redis_subscriber_loop
+from ..models import ChatMessageIn, ChatMessageOut, ChatMessage
 from ..db import messages_collection, rooms_collection
+import asyncio
+import json
+from datetime import datetime
 
 router = APIRouter()
 
@@ -17,8 +18,8 @@ async def websocket_endpoint(websocket: WebSocket, room: str, username: Optional
     if not username:
         await websocket.close(code=1008)
         return
-    
-    await websocket_manager.connect(room, websocket)
+
+    await manager.connect(room, websocket)
     # announce join to room (published to redis so all processes see it)
     join_payload = {
         "type": "join",
@@ -26,8 +27,8 @@ async def websocket_endpoint(websocket: WebSocket, room: str, username: Optional
         "username": username,
         "ts": datetime.utcnow().isoformat()
     }
-    await websocket_manager.publish(room, join_payload)
-    # send a simple welcome to the connected user
+    await manager.publish(room, join_payload)
+    # send a simple welcome
     await websocket.send_text(json.dumps({"type": "system", "message": f"Welcome to {room}, {username}"}))
 
     # start redis subscriber task that forwards redis messages to this websocket
@@ -44,27 +45,25 @@ async def websocket_endpoint(websocket: WebSocket, room: str, username: Optional
                 "message": raw,
                 "ts": datetime.utcnow().isoformat()
             }
-            # save to db
-            message_id = await websocket_manager.save_message(payload)
-            payload['id'] = message_id
+            # save to DB
+            message_id = await manager.save_message(payload)
+            payload["id"] = message_id
 
-            # publish to redis(other workers) and broadcast locally
-            await websocket_manager.publish(room, payload)
+            # publish to redis (other workers) and broadcast locally
+            await manager.publish(room, payload)
             # also send to local connections in this process
-            await websocket_manager.broadcast_to_room_inprocess(room, json.dumps(payload))
-
+            await manager.broadcast_to_room_inprocess(room, json.dumps(payload))
     except WebSocketDisconnect:
         # notify leave
         leave_payload = {"type": "leave", "room": room, "username": username, "ts": datetime.utcnow().isoformat()}
-        await websocket_manager.publish(room, leave_payload)
+        await manager.publish(room, leave_payload)
     finally:
         sub_task.cancel()
-        await websocket_manager.disconnect(room, websocket)
-
+        await manager.disconnect(room, websocket)
 
 # HTTP: get chat history (last N messages)
 @router.get("/rooms/{room}/history", response_model=List[ChatMessageOut])
-async def get_chat_history(room: str, limit: int = 50):
+async def get_history(room: str, limit: int = 50):
     cursor = messages_collection.find({"room": room}).sort("ts", -1).limit(limit)
     docs = []
     async for doc in cursor:
@@ -75,7 +74,7 @@ async def get_chat_history(room: str, limit: int = 50):
             message=doc.get("message"),
             ts=doc.get("ts")
         ))
-    
+    # return most recent last
     return list(reversed(docs))
 
 # HTTP: list rooms (simple, from rooms collection)
